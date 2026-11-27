@@ -97,6 +97,8 @@ class ApplePencilEngine {
     // Remover canvases antigos se existirem
     const oldPaper = this.container.querySelector('.notes-paper-canvas');
     if (oldPaper) oldPaper.remove();
+    const oldHighlighter = this.container.querySelector('.notes-highlighter-canvas');
+    if (oldHighlighter) oldHighlighter.remove();
     const oldDraw = this.container.querySelector('.notes-drawing-canvas');
     if (oldDraw) oldDraw.remove();
     const oldRing = this.container.querySelector('.pencil-cursor-ring');
@@ -114,23 +116,37 @@ class ApplePencilEngine {
     this.paperCanvas.style.pointerEvents = 'none';
     this.paperCtx = this.paperCanvas.getContext('2d');
 
-    // 2. Canvas de Desenho Apple Pencil (z-index 3, transparente por cima da Bíblia)
+    // 2. Canvas de Marcadores Fluorescentes (z-index 2, fisicamente por trás do texto bíblico e das notas!)
+    // O texto bíblico e notas (z-index 5) ficam à frente com fundo transparente:
+    // Resultado: texto 100% nítido, preto puro e sem qualquer perda de contraste ou desfoque!
+    this.highlighterCanvas = document.createElement('canvas');
+    this.highlighterCanvas.className = 'notes-highlighter-canvas';
+    this.highlighterCanvas.style.position = 'absolute';
+    this.highlighterCanvas.style.top = '0';
+    this.highlighterCanvas.style.left = '0';
+    this.highlighterCanvas.style.zIndex = '2';
+    this.highlighterCanvas.style.pointerEvents = 'none';
+    this.highlighterCanvas.style.webkitTouchCallout = 'none';
+    this.highlighterCanvas.style.webkitUserSelect = 'none';
+    this.highlighterCanvas.style.userSelect = 'none';
+    this.highlighterCtx = this.highlighterCanvas.getContext('2d', { willReadFrequently: true });
+
+    // 3. Canvas de Desenho Apple Pencil (z-index 10, por cima de tudo para tinta da caneta)
     this.drawCanvas = document.createElement('canvas');
     this.drawCanvas.className = 'notes-drawing-canvas';
     this.drawCanvas.style.position = 'absolute';
     this.drawCanvas.style.top = '0';
     this.drawCanvas.style.left = '0';
-    this.drawCanvas.style.zIndex = '3';
+    this.drawCanvas.style.zIndex = '10';
     this.drawCanvas.style.pointerEvents = 'auto';
     this.drawCanvas.style.cursor = 'crosshair';
     this.drawCanvas.style.touchAction = 'none';
-    this.drawCanvas.style.mixBlendMode = 'multiply';
     this.drawCanvas.style.webkitTouchCallout = 'none';
     this.drawCanvas.style.webkitUserSelect = 'none';
     this.drawCanvas.style.userSelect = 'none';
     this.drawCtx = this.drawCanvas.getContext('2d', { willReadFrequently: true });
 
-    // 3. Cursor indicador de Borracha
+    // 4. Cursor indicador de Borracha
     this.cursorRing = document.createElement('div');
     this.cursorRing.className = 'pencil-cursor-ring';
     this.cursorRing.style.position = 'absolute';
@@ -138,10 +154,10 @@ class ApplePencilEngine {
     this.cursorRing.style.border = '1.5px solid rgba(239, 68, 68, 0.7)';
     this.cursorRing.style.pointerEvents = 'none';
     this.cursorRing.style.display = 'none';
-    this.cursorRing.style.zIndex = '15';
+    this.cursorRing.style.zIndex = '20';
     this.cursorRing.style.transform = 'translate(-50%, -50%)';
 
-    // 4. Camada Interativa de Caixas de Texto, Tarefas e Stickers (z-index 4)
+    // 5. Camada Interativa de Caixas de Texto, Tarefas e Stickers (z-index 12)
     this.elementsLayer = document.createElement('div');
     this.elementsLayer.className = 'notes-elements-layer';
     this.elementsLayer.style.position = 'absolute';
@@ -149,15 +165,16 @@ class ApplePencilEngine {
     this.elementsLayer.style.left = '0';
     this.elementsLayer.style.width = '100%';
     this.elementsLayer.style.height = '100%';
-    this.elementsLayer.style.zIndex = '4';
+    this.elementsLayer.style.zIndex = '12';
     this.elementsLayer.style.pointerEvents = 'none';
 
-    // Inserir paperCanvas na base do container
+    // Inserir os canvases no container em ordem estrita de camadas
     if (this.container.firstChild) {
       this.container.insertBefore(this.paperCanvas, this.container.firstChild);
     } else {
       this.container.appendChild(this.paperCanvas);
     }
+    this.container.appendChild(this.highlighterCanvas);
     this.container.appendChild(this.drawCanvas);
     this.container.appendChild(this.elementsLayer);
     this.container.appendChild(this.cursorRing);
@@ -199,13 +216,23 @@ class ApplePencilEngine {
 
     const dpr = Math.max(window.devicePixelRatio || 1, 2);
 
-    let tempCanvas = null;
+    let tempDrawCanvas = null;
     if (this.hasDrawn && this.drawCanvas && this.drawCanvas.width > 0 && this.drawCanvas.height > 0) {
       try {
-        tempCanvas = document.createElement('canvas');
-        tempCanvas.width = this.drawCanvas.width;
-        tempCanvas.height = this.drawCanvas.height;
-        tempCanvas.getContext('2d').drawImage(this.drawCanvas, 0, 0);
+        tempDrawCanvas = document.createElement('canvas');
+        tempDrawCanvas.width = this.drawCanvas.width;
+        tempDrawCanvas.height = this.drawCanvas.height;
+        tempDrawCanvas.getContext('2d').drawImage(this.drawCanvas, 0, 0);
+      } catch (e) {}
+    }
+
+    let tempHighlighterCanvas = null;
+    if (this.hasHighlighterDrawn && this.highlighterCanvas && this.highlighterCanvas.width > 0 && this.highlighterCanvas.height > 0) {
+      try {
+        tempHighlighterCanvas = document.createElement('canvas');
+        tempHighlighterCanvas.width = this.highlighterCanvas.width;
+        tempHighlighterCanvas.height = this.highlighterCanvas.height;
+        tempHighlighterCanvas.getContext('2d').drawImage(this.highlighterCanvas, 0, 0);
       } catch (e) {}
     }
 
@@ -219,6 +246,14 @@ class ApplePencilEngine {
     this.paperCanvas.style.height = `${height}px`;
     this.paperCtx.scale(dpr, dpr);
 
+    this.highlighterCanvas.width = width * dpr;
+    this.highlighterCanvas.height = height * dpr;
+    this.highlighterCanvas.style.width = `${width}px`;
+    this.highlighterCanvas.style.height = `${height}px`;
+    this.highlighterCtx.scale(dpr, dpr);
+    this.highlighterCtx.lineCap = 'round';
+    this.highlighterCtx.lineJoin = 'round';
+
     this.drawCanvas.width = width * dpr;
     this.drawCanvas.height = height * dpr;
     this.drawCanvas.style.width = `${width}px`;
@@ -227,10 +262,14 @@ class ApplePencilEngine {
     this.drawCtx.lineCap = 'round';
     this.drawCtx.lineJoin = 'round';
 
-    if (tempCanvas) {
+    if (tempDrawCanvas) {
       try {
-        // Redesenhar traços em escala 1:1 real para que redimensionar nunca estique os desenhos
-        this.drawCtx.drawImage(tempCanvas, 0, 0, tempCanvas.width / dpr, tempCanvas.height / dpr);
+        this.drawCtx.drawImage(tempDrawCanvas, 0, 0, tempDrawCanvas.width / dpr, tempDrawCanvas.height / dpr);
+      } catch (e) {}
+    }
+    if (tempHighlighterCanvas) {
+      try {
+        this.highlighterCtx.drawImage(tempHighlighterCanvas, 0, 0, tempHighlighterCanvas.width / dpr, tempHighlighterCanvas.height / dpr);
       } catch (e) {}
     }
 
@@ -376,9 +415,9 @@ class ApplePencilEngine {
       this.highlighterStartPoint = { x: pos.x, y: pos.y };
       try {
         this.highlighterSnapshot = document.createElement('canvas');
-        this.highlighterSnapshot.width = this.drawCanvas.width;
-        this.highlighterSnapshot.height = this.drawCanvas.height;
-        this.highlighterSnapshot.getContext('2d').drawImage(this.drawCanvas, 0, 0);
+        this.highlighterSnapshot.width = this.highlighterCanvas.width;
+        this.highlighterSnapshot.height = this.highlighterCanvas.height;
+        this.highlighterSnapshot.getContext('2d').drawImage(this.highlighterCanvas, 0, 0);
       } catch (err) {
         this.highlighterSnapshot = null;
       }
@@ -391,7 +430,7 @@ class ApplePencilEngine {
   }
 
   renderStraightHighlighter(currentPoint) {
-    if (!this.highlighterStartPoint || !this.highlighterSnapshot) return;
+    if (!this.highlighterStartPoint || !this.highlighterSnapshot || !this.highlighterCtx) return;
     const startX = this.highlighterStartPoint.x;
     const startY = this.highlighterStartPoint.y;
     const dx = currentPoint.x - startX;
@@ -408,15 +447,15 @@ class ApplePencilEngine {
       endY = currentPoint.y;
     }
 
-    const ctx = this.drawCtx;
+    const ctx = this.highlighterCtx;
     // Restaurar imagem da folha prévia ao traço (GPU blit a 0.08ms)
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, this.drawCanvas.width, this.drawCanvas.height);
+    ctx.clearRect(0, 0, this.highlighterCanvas.width, this.highlighterCanvas.height);
     ctx.drawImage(this.highlighterSnapshot, 0, 0);
     ctx.restore();
 
-    // Desenhar a linha reta contínua translúcida e límpida
+    // Desenhar a linha reta contínua translúcida e límpida por trás do texto
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
     ctx.strokeStyle = this.getHighlighterRgba();
@@ -431,6 +470,7 @@ class ApplePencilEngine {
 
     this.lastPoint = { x: endX, y: endY };
     this.strokePointsCount++;
+    this.hasHighlighterDrawn = true;
   }
 
   onPointerMove(e) {
@@ -597,32 +637,40 @@ class ApplePencilEngine {
   }
 
   getHighlighterRgba() {
-    // Cores pastel suaves, luminosas e transparentes que deixam o texto bíblico 100% visível e nítido
+    // Cores fluorescentes vibrantes, translúcidas e límpidas
+    // Como ficam desenhadas na camada Z-2 (por trás do texto bíblico em Z-5 com fundo transparente),
+    // o texto bíblico mantém-se 100% puro vetor preto, ultra nítido e perfeitamente legível!
     const map = {
-      // Amarelos luminosos suaves
-      '#fef08a': 'rgba(254, 240, 138, 0.40)', // Amarelo suave luminoso
-      '#eab308': 'rgba(254, 240, 138, 0.40)', // Amarelo paleta mapeado para suave
-      '#facc15': 'rgba(254, 240, 138, 0.40)',
-      'yellow': 'rgba(254, 240, 138, 0.40)',
-      // Verdes menta suaves e translúcidos
-      '#bbf7d0': 'rgba(187, 247, 208, 0.42)', // Verde menta suave
-      '#10b981': 'rgba(187, 247, 208, 0.42)', // Verde paleta mapeado para menta suave
-      'green': 'rgba(187, 247, 208, 0.42)',
-      // Rosas pastel suaves e límpidos
-      '#fbcfe8': 'rgba(251, 207, 232, 0.42)', // Rosa suave pastel
-      '#ba181b': 'rgba(251, 207, 232, 0.45)', // Vermelho paleta mapeado para rosa suave
-      '#ef4444': 'rgba(251, 207, 232, 0.45)',
-      'lightRed': 'rgba(251, 207, 232, 0.42)',
-      // Azuis céu suaves
-      '#0c356a': 'rgba(186, 230, 253, 0.42)', // Azul paleta mapeado para azul céu suave
-      '#38bdf8': 'rgba(186, 230, 253, 0.42)',
-      '#60a5fa': 'rgba(186, 230, 253, 0.42)',
-      'blue': 'rgba(186, 230, 253, 0.42)',
-      // Ponto preto/escuro da paleta: se selecionado como marcador, usa amarelo suave padrão
-      '#1a1a1a': 'rgba(254, 240, 138, 0.40)'
+      // Amarelos fluorescentes luminosos (Stabilo Boss clássico)
+      '#fef08a': 'rgba(254, 240, 138, 0.78)',
+      '#eab308': 'rgba(254, 240, 138, 0.78)',
+      '#facc15': 'rgba(254, 240, 138, 0.78)',
+      'yellow': 'rgba(254, 240, 138, 0.78)',
+      // Verdes menta fluorescentes
+      '#86efac': 'rgba(134, 239, 172, 0.75)',
+      '#bbf7d0': 'rgba(134, 239, 172, 0.75)',
+      '#10b981': 'rgba(134, 239, 172, 0.75)',
+      'green': 'rgba(134, 239, 172, 0.75)',
+      // Rosas pastel fluorescentes
+      '#f472b6': 'rgba(244, 114, 182, 0.72)',
+      '#fbcfe8': 'rgba(244, 114, 182, 0.72)',
+      '#ba181b': 'rgba(244, 114, 182, 0.72)',
+      '#ef4444': 'rgba(244, 114, 182, 0.72)',
+      'lightRed': 'rgba(244, 114, 182, 0.72)',
+      // Azuis céu fluorescentes
+      '#7dd3fc': 'rgba(125, 211, 252, 0.75)',
+      '#38bdf8': 'rgba(125, 211, 252, 0.75)',
+      '#60a5fa': 'rgba(125, 211, 252, 0.75)',
+      '#0c356a': 'rgba(125, 211, 252, 0.75)',
+      'blue': 'rgba(125, 211, 252, 0.75)',
+      // Laranjas e pêssegos luminosos
+      '#fdba74': 'rgba(253, 186, 116, 0.75)',
+      '#fb923c': 'rgba(253, 186, 116, 0.75)',
+      // Ponto preto/escuro da paleta: se selecionado como marcador, usa amarelo fluorescente padrão
+      '#1a1a1a': 'rgba(254, 240, 138, 0.78)'
     };
     if (map[this.highlighterColor]) return map[this.highlighterColor];
-    return this.hexToRgba(this.highlighterColor, 0.38);
+    return this.hexToRgba(this.highlighterColor, 0.72);
   }
 
   // =========================================================================
@@ -651,15 +699,21 @@ class ApplePencilEngine {
     };
 
     if (this.tool === 'highlighter') {
-      // Marcador pastel suave com blend multiply no CSS do canvas:
-      // Mantém o texto bíblico 100% nítido, luminoso e legível, sem manchas escuras!
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.strokeStyle = this.getHighlighterRgba();
-      ctx.lineWidth = this.highlighterSize;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
+      const hCtx = this.highlighterCtx || ctx;
+      hCtx.save();
+      hCtx.globalCompositeOperation = 'source-over';
+      hCtx.strokeStyle = this.getHighlighterRgba();
+      hCtx.lineWidth = this.highlighterSize;
+      hCtx.lineCap = 'round';
+      hCtx.lineJoin = 'round';
+      hCtx.beginPath();
+      hCtx.moveTo(this.lastMidPoint.x, this.lastMidPoint.y);
+      hCtx.quadraticCurveTo(this.lastPoint.x, this.lastPoint.y, currentMid.x, currentMid.y);
+      hCtx.stroke();
+      hCtx.restore();
+      this.hasHighlighterDrawn = true;
     } else {
-      // Caneta normal
+      // Caneta normal de caligrafia
       ctx.globalCompositeOperation = 'source-over';
       ctx.strokeStyle = this.penColor;
 
@@ -673,13 +727,13 @@ class ApplePencilEngine {
       ctx.lineWidth = Math.max(1, this.currentWidth);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-    }
 
-    // Traçado contínuo entre pontos médios
-    ctx.beginPath();
-    ctx.moveTo(this.lastMidPoint.x, this.lastMidPoint.y);
-    ctx.quadraticCurveTo(this.lastPoint.x, this.lastPoint.y, currentMid.x, currentMid.y);
-    ctx.stroke();
+      // Traçado contínuo entre pontos médios
+      ctx.beginPath();
+      ctx.moveTo(this.lastMidPoint.x, this.lastMidPoint.y);
+      ctx.quadraticCurveTo(this.lastPoint.x, this.lastPoint.y, currentMid.x, currentMid.y);
+      ctx.stroke();
+    }
 
     this.lastPoint = currentPoint;
     this.lastMidPoint = currentMid;
@@ -687,36 +741,49 @@ class ApplePencilEngine {
   }
 
   drawSingleDot(pos) {
-    const ctx = this.drawCtx;
-    ctx.save();
-
     if (this.tool === 'highlighter') {
+      const ctx = this.highlighterCtx || this.drawCtx;
+      ctx.save();
       ctx.globalCompositeOperation = 'source-over';
       ctx.fillStyle = this.getHighlighterRgba();
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, this.highlighterSize / 2, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+      this.hasHighlighterDrawn = true;
     } else {
+      const ctx = this.drawCtx;
+      ctx.save();
       ctx.globalCompositeOperation = 'source-over';
       ctx.fillStyle = this.penColor;
       const radius = Math.max(1.2, this.penSize / 2);
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
     }
-
-    ctx.restore();
   }
 
   eraseAt(x, y) {
+    // 1. Apaga traços da caneta no canvas de desenho
     const ctx = this.drawCtx;
     ctx.save();
-    // Apaga apenas os traços da caneta, mantendo o papel de fundo intacto
     ctx.globalCompositeOperation = 'destination-out';
     ctx.beginPath();
     ctx.arc(x, y, this.eraserSize / 2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+
+    // 2. Apaga também traços do marcador fluorescente por trás do texto
+    if (this.highlighterCtx) {
+      const hCtx = this.highlighterCtx;
+      hCtx.save();
+      hCtx.globalCompositeOperation = 'destination-out';
+      hCtx.beginPath();
+      hCtx.arc(x, y, this.eraserSize / 2, 0, Math.PI * 2);
+      hCtx.fill();
+      hCtx.restore();
+    }
   }
 
   // =========================================================================
@@ -863,17 +930,28 @@ class ApplePencilEngine {
         this.history = this.history.slice(0, this.historyIndex + 1);
       }
 
-      // Snapshot em Canvas Offscreen (GPU texture blit ultrarrápido sem transferir megabytes para a CPU)
-      const snapshot = document.createElement('canvas');
-      snapshot.width = this.drawCanvas.width;
-      snapshot.height = this.drawCanvas.height;
-      const sCtx = snapshot.getContext('2d');
-      sCtx.drawImage(this.drawCanvas, 0, 0);
+      // Snapshot do canvas de caneta (GPU texture blit ultrarrápido)
+      const drawSnapshot = document.createElement('canvas');
+      drawSnapshot.width = this.drawCanvas.width;
+      drawSnapshot.height = this.drawCanvas.height;
+      drawSnapshot.getContext('2d').drawImage(this.drawCanvas, 0, 0);
 
-      this.history.push(snapshot);
+      // Snapshot do canvas de marcadores fluorescentes
+      let highlighterSnapshot = null;
+      if (this.highlighterCanvas && this.highlighterCanvas.width > 0) {
+        highlighterSnapshot = document.createElement('canvas');
+        highlighterSnapshot.width = this.highlighterCanvas.width;
+        highlighterSnapshot.height = this.highlighterCanvas.height;
+        highlighterSnapshot.getContext('2d').drawImage(this.highlighterCanvas, 0, 0);
+      }
 
-      // Limite otimizado para tablets: 6 snapshots ocupam quase zero CPU e mantêm 120 FPS
-      if (this.history.length > 6) {
+      this.history.push({
+        draw: drawSnapshot,
+        highlighter: highlighterSnapshot
+      });
+
+      // Limite otimizado para tablets: 8 snapshots ocupam quase zero CPU e mantêm 120 FPS
+      if (this.history.length > 8) {
         this.history.shift();
       } else {
         this.historyIndex++;
@@ -887,11 +965,20 @@ class ApplePencilEngine {
     if (this.historyIndex > 0) {
       this.historyIndex--;
       const snapshot = this.history[this.historyIndex];
-      this.drawCtx.save();
-      this.drawCtx.setTransform(1, 0, 0, 1, 0, 0);
-      this.drawCtx.clearRect(0, 0, this.drawCanvas.width, this.drawCanvas.height);
-      this.drawCtx.drawImage(snapshot, 0, 0);
-      this.drawCtx.restore();
+      if (snapshot.draw) {
+        this.drawCtx.save();
+        this.drawCtx.setTransform(1, 0, 0, 1, 0, 0);
+        this.drawCtx.clearRect(0, 0, this.drawCanvas.width, this.drawCanvas.height);
+        this.drawCtx.drawImage(snapshot.draw, 0, 0);
+        this.drawCtx.restore();
+      }
+      if (snapshot.highlighter && this.highlighterCtx) {
+        this.highlighterCtx.save();
+        this.highlighterCtx.setTransform(1, 0, 0, 1, 0, 0);
+        this.highlighterCtx.clearRect(0, 0, this.highlighterCanvas.width, this.highlighterCanvas.height);
+        this.highlighterCtx.drawImage(snapshot.highlighter, 0, 0);
+        this.highlighterCtx.restore();
+      }
       if (this.onChangeCallback) this.onChangeCallback();
       return true;
     }
@@ -902,11 +989,20 @@ class ApplePencilEngine {
     if (this.historyIndex < this.history.length - 1) {
       this.historyIndex++;
       const snapshot = this.history[this.historyIndex];
-      this.drawCtx.save();
-      this.drawCtx.setTransform(1, 0, 0, 1, 0, 0);
-      this.drawCtx.clearRect(0, 0, this.drawCanvas.width, this.drawCanvas.height);
-      this.drawCtx.drawImage(snapshot, 0, 0);
-      this.drawCtx.restore();
+      if (snapshot.draw) {
+        this.drawCtx.save();
+        this.drawCtx.setTransform(1, 0, 0, 1, 0, 0);
+        this.drawCtx.clearRect(0, 0, this.drawCanvas.width, this.drawCanvas.height);
+        this.drawCtx.drawImage(snapshot.draw, 0, 0);
+        this.drawCtx.restore();
+      }
+      if (snapshot.highlighter && this.highlighterCtx) {
+        this.highlighterCtx.save();
+        this.highlighterCtx.setTransform(1, 0, 0, 1, 0, 0);
+        this.highlighterCtx.clearRect(0, 0, this.highlighterCanvas.width, this.highlighterCanvas.height);
+        this.highlighterCtx.drawImage(snapshot.highlighter, 0, 0);
+        this.highlighterCtx.restore();
+      }
       if (this.onChangeCallback) this.onChangeCallback();
       return true;
     }
@@ -915,14 +1011,23 @@ class ApplePencilEngine {
 
   clear() {
     this.drawCtx.clearRect(0, 0, this.drawCanvas.width, this.drawCanvas.height);
+    if (this.highlighterCtx) {
+      this.highlighterCtx.clearRect(0, 0, this.highlighterCanvas.width, this.highlighterCanvas.height);
+    }
     this.clearElements();
     this.hasDrawn = false;
+    this.hasHighlighterDrawn = false;
     this.saveState();
     if (this.onChangeCallback) this.onChangeCallback();
   }
 
   getDataUrl() {
     return this.drawCanvas.toDataURL('image/png');
+  }
+
+  getHighlighterDataUrl() {
+    if (!this.highlighterCanvas) return '';
+    return this.highlighterCanvas.toDataURL('image/png');
   }
 
   getCombinedDataUrl(scale = 2) {
@@ -933,6 +1038,9 @@ class ApplePencilEngine {
     
     expCtx.scale(scale, scale);
     expCtx.drawImage(this.paperCanvas, 0, 0, this.width, this.height);
+    if (this.highlighterCanvas) {
+      expCtx.drawImage(this.highlighterCanvas, 0, 0, this.width, this.height);
+    }
     expCtx.drawImage(this.drawCanvas, 0, 0, this.width, this.height);
 
     // Renderizar caixas de texto e checklists com resolução retina
@@ -1036,6 +1144,21 @@ class ApplePencilEngine {
     });
   }
 
+  async loadHighlighterFromDataUrl(dataUrl) {
+    if (!dataUrl || !this.highlighterCanvas || !this.highlighterCtx) return false;
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        this.highlighterCtx.clearRect(0, 0, this.highlighterCanvas.width, this.highlighterCanvas.height);
+        this.highlighterCtx.drawImage(img, 0, 0, this.width, this.height);
+        this.hasHighlighterDrawn = true;
+        resolve(true);
+      };
+      img.onerror = () => resolve(false);
+      img.src = dataUrl;
+    });
+  }
+
   // =========================================================================
   // FERRAMENTAS E CORES
   // =========================================================================
@@ -1061,6 +1184,17 @@ class ApplePencilEngine {
         this.drawCanvas.style.cursor = tool === 'eraser' ? 'none' : 'crosshair';
         if (this.container) this.container.style.pointerEvents = 'none';
         if (document.body) document.body.classList.remove('tool-select-active');
+        // Ao voltar para ferramentas de escrita (Caneta, Marcador, Borracha):
+        // Limpar qualquer seleção pendente e esconder a pílula
+        try {
+          const sel = window.getSelection();
+          if (sel) sel.removeAllRanges();
+        } catch (e) {}
+        const pill = document.getElementById('bibleSelectionPill');
+        if (pill) {
+          delete pill.dataset.keepOpen;
+          pill.style.display = 'none';
+        }
       }
     }
     if (this.onToolChange) {

@@ -27,27 +27,21 @@ class BStudyApp {
       console.error('Falha ao carregar dados da Bíblia');
     }
 
-    // 2. Inicializar Motor de Desenho Apple Pencil na Folha Unificada
-    const initialPaperType = localStorage.getItem('bstudy_paper_type') || 'quadriculado';
-    const canvasContainer = document.getElementById('notesCanvasContainer') || document.getElementById('journalSheet');
-    this.pencilEngine = new ApplePencilEngine(canvasContainer, {
-      paperType: initialPaperType,
-      paperTheme: 'branco'
-    });
+    // 2. Inicializar Motor de Exportação
+    this.exportEngine = new ExportEngine(this.bibleEngine, null);
 
-    // 3. Inicializar Motor de Exportação
-    this.exportEngine = new ExportEngine(this.bibleEngine, this.pencilEngine);
+    // 3. Inicializar Editor de Notas Datilografadas
+    this.setupTypedNotesEditor();
 
     // 4. Configurar Callbacks
     this.bibleEngine.onChapterChangeCallback = (data) => this.handleChapterChanged(data);
-    this.pencilEngine.onChangeCallback = () => this.handleNotesDrawn();
 
-    // 5. Vincular Eventos da UI (Header, Menus, Modais, Paleta Flutuante)
+    // 5. Vincular Eventos da UI (Header, Menus, Modais, Seleção Bíblica)
     this.setupUIEventListeners();
     this.setupModalEvents();
     this.setupKeyboardShortcuts();
 
-    // 6. Aplicar Configurações de Layout Salvas (Lado do Texto, Fundo, Tipografia)
+    // 6. Aplicar Configurações de Layout Salvas (Fundo de Papel, Tipografia)
     this.applySavedLayoutSettings();
 
     // 7. Carregar Capítulo Inicial (ex: Lucas 15 ou último visitado)
@@ -69,7 +63,7 @@ class BStudyApp {
       this.restoreBiblePrintCut();
     });
 
-    console.log('BStudy pronto com Bíblia e Notas Incorporadas na Mesma Página!');
+    console.log('BStudy pronto com Bíblia e Caderno de Notas Datilografadas!');
   }
 
   applySavedLayoutSettings() {
@@ -78,8 +72,8 @@ class BStudyApp {
     const savedSide = localStorage.getItem('bstudy_text_side') || 'left';
     this.setTextSide(savedSide, false);
 
-    const savedPaper = localStorage.getItem('bstudy_paper_type') || 'quadriculado';
-    if (this.pencilEngine) this.pencilEngine.setPaperType(savedPaper);
+    const savedPaper = localStorage.getItem('bstudy_paper_type') || 'linhas';
+    this.setPaperType(savedPaper);
 
     const bgBoxes = document.querySelectorAll('.bg-option-box');
     bgBoxes.forEach(box => {
@@ -94,6 +88,15 @@ class BStudyApp {
     const bibleFontSizeLabel = document.getElementById('bibleFontSizeLabel');
     if (bibleFontSizeLabel) {
       bibleFontSizeLabel.textContent = `${savedFontSize}px`;
+    }
+  }
+
+  setPaperType(paperType = 'linhas') {
+    localStorage.setItem('bstudy_paper_type', paperType);
+    const sheet = document.getElementById('journalSheet');
+    if (sheet) {
+      sheet.classList.remove('paper-liso', 'paper-linhas', 'paper-pontilhado', 'paper-quadriculado');
+      sheet.classList.add(`paper-${paperType}`);
     }
   }
 
@@ -122,12 +125,6 @@ class BStudyApp {
       document.head.appendChild(styleTag);
     }
     styleTag.innerHTML = `@page { size: A4 ${orientation}; margin: 0; }`;
-
-    setTimeout(() => {
-      if (this.pencilEngine) {
-        this.pencilEngine.initSize();
-      }
-    }, 80);
   }
 
   toggleOrientation() {
@@ -135,9 +132,7 @@ class BStudyApp {
   }
 
   getNotesColumnDefaultX() {
-    const sheet = document.getElementById('journalSheet');
-    const sheetW = sheet ? sheet.clientWidth : 1000;
-    return Math.round(sheetW * 0.53);
+    return 0;
   }
 
   setTextSide(side = 'left') {
@@ -147,10 +142,6 @@ class BStudyApp {
       layout.classList.add('side-left');
     }
     localStorage.setItem('bstudy_text_side', 'left');
-
-    setTimeout(() => {
-      if (this.pencilEngine) this.pencilEngine.initSize();
-    }, 100);
   }
 
   // =========================================================================
@@ -169,22 +160,14 @@ class BStudyApp {
     // 2. Renderizar Versículos na Folha Unificada
     this.renderBibleVerses();
 
-    // 3. Carregar as Notas Manuscritas e Stickers Salvos para este Capítulo
+    // 3. Carregar as Notas Datilografadas Salvas para este Capítulo
+    const editor = document.getElementById('journalNotesEditor');
     const savedNote = await this.notesStorage.getNote(info.chapterKey, 0);
-    if (savedNote) {
-      if (savedNote.dataUrl) {
-        await this.pencilEngine.loadFromDataUrl(savedNote.dataUrl);
-      } else {
-        this.pencilEngine.drawCtx.clearRect(0, 0, this.pencilEngine.drawCanvas.width, this.pencilEngine.drawCanvas.height);
-      }
-      if (savedNote.elements && Array.isArray(savedNote.elements)) {
-        this.pencilEngine.loadElementsData(savedNote.elements);
-      } else {
-        this.pencilEngine.clearElements();
-      }
+    if (savedNote && (savedNote.typedContent || savedNote.plainText)) {
+      if (editor) editor.innerHTML = savedNote.typedContent || savedNote.plainText;
       this.updateSaveIndicator('Guardado');
     } else {
-      this.pencilEngine.clear();
+      if (editor) editor.innerHTML = '';
       this.updateSaveIndicator('Nova Página');
     }
 
@@ -269,11 +252,6 @@ class BStudyApp {
         currentP.style.fontSize = `${curSize}px`;
       }
     });
-
-    // Reajustar altura do canvas de desenho para cobrir 100% da folha
-    setTimeout(() => {
-      if (this.pencilEngine) this.pencilEngine.initSize();
-    }, 60);
   }
 
   /**
@@ -365,57 +343,154 @@ class BStudyApp {
     this.updateVerseSelectionBar();
   }
 
-  handleNotesDrawn() {
-    this.updateSaveIndicator('A guardar...');
-    clearTimeout(this.autoSaveTimeout);
-    this.autoSaveTimeout = setTimeout(async () => {
-      // Se o utilizador ainda estiver com a caneta no ecrã a escrever, adiar para não causar soluços de CPU
-      if (this.pencilEngine && this.pencilEngine.isDrawing) {
-        this.handleNotesDrawn();
-        return;
-      }
+  setupTypedNotesEditor() {
+    const editor = document.getElementById('journalNotesEditor');
+    if (!editor) return;
 
-      const chapterKey = this.bibleEngine.getChapterKey();
-      const book = this.bibleEngine.getCurrentBook();
-      const dataUrl = (this.pencilEngine && this.pencilEngine.hasDrawn) ? this.pencilEngine.getDataUrl() : '';
-      const elements = this.pencilEngine.getElementsData();
+    // 1. Escuta de escrita para Auto-Save imediato e em blur
+    editor.addEventListener('input', () => {
+      this.scheduleAutoSave();
+    });
 
-      await this.notesStorage.saveNote(chapterKey, 0, dataUrl, {
-        bookName: book ? book.name : '',
-        chapterNum: this.bibleEngine.currentChapter,
-        paperType: this.pencilEngine.paperType,
-        elements: elements
+    editor.addEventListener('blur', () => {
+      this.saveCurrentNotesNow();
+    });
+
+    // 2. Barra de Formatação Superior do Caderno
+    const toolbar = document.getElementById('notesFormattingToolbar');
+    if (toolbar) {
+      toolbar.querySelectorAll('[data-cmd]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          const cmd = btn.dataset.cmd;
+          const val = btn.dataset.val || null;
+          document.execCommand(cmd, false, val);
+          editor.focus();
+          this.scheduleAutoSave();
+        });
       });
 
-      this.updateSaveIndicator('Guardado');
-    }, 2500);
+      // Inserir Tarefa (Checklist)
+      const btnTodo = document.getElementById('btnNoteInsertTodo');
+      if (btnTodo) {
+        btnTodo.addEventListener('click', (e) => {
+          e.preventDefault();
+          this.insertTodoItemIntoEditor();
+          editor.focus();
+          this.scheduleAutoSave();
+        });
+      }
+
+      // Inserir Bloco de Citação
+      const btnQuote = document.getElementById('btnNoteInsertQuote');
+      if (btnQuote) {
+        btnQuote.addEventListener('click', (e) => {
+          e.preventDefault();
+          this.insertQuoteBlockIntoEditor();
+          editor.focus();
+          this.scheduleAutoSave();
+        });
+      }
+
+      // Limpar anotações deste capítulo
+      const btnClear = document.getElementById('btnNoteClear');
+      if (btnClear) {
+        btnClear.addEventListener('click', (e) => {
+          e.preventDefault();
+          if (confirm('Deseja limpar todas as anotações deste capítulo?')) {
+            editor.innerHTML = '';
+            this.saveCurrentNotesNow();
+            this.showToast('Anotações limpas.', 2000);
+          }
+        });
+      }
+    }
+  }
+
+  insertTodoItemIntoEditor() {
+    const editor = document.getElementById('journalNotesEditor');
+    if (!editor) return;
+    const todoHtml = `<div class="note-todo-item"><input type="checkbox"> <span>Nova tarefa...</span></div><p><br></p>`;
+    editor.focus();
+    document.execCommand('insertHTML', false, todoHtml);
+  }
+
+  insertQuoteBlockIntoEditor() {
+    const editor = document.getElementById('journalNotesEditor');
+    if (!editor) return;
+    const book = this.bibleEngine.getCurrentBook();
+    const ch = this.bibleEngine.currentChapter;
+    const refTitle = `${book ? book.name : ''} ${ch}`;
+    const quoteHtml = `<blockquote class="bible-quote-note"><p>“Escreva a reflexão ou citação aqui...”</p><cite>— ${refTitle}</cite></blockquote><p><br></p>`;
+    editor.focus();
+    document.execCommand('insertHTML', false, quoteHtml);
+  }
+
+  pasteBibleQuoteIntoNotes(text, ref) {
+    const editor = document.getElementById('journalNotesEditor');
+    if (!editor) return;
+
+    const quoteHtml = `<blockquote class="bible-quote-note"><p>“${text}”</p><cite>— ${ref}</cite></blockquote><p><br></p>`;
+    
+    editor.focus();
+    // Inserir no final do editor
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    const sel = window.getSelection();
+    if (sel) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+
+    document.execCommand('insertHTML', false, quoteHtml);
+    this.saveCurrentNotesNow();
+    this.showToast('✅ Citação bíblica colada nas Notas!', 2500);
   }
 
   /**
-   * Salva imediatamente as anotações atuais no IndexedDB sem esperar pelo debounce
+   * Salva imediatamente as anotações atuais no IndexedDB
    */
   async saveCurrentNotesNow() {
     clearTimeout(this.autoSaveTimeout);
-    if (!this.pencilEngine || !this.bibleEngine || !this.notesStorage) return;
+    if (!this.bibleEngine || !this.notesStorage) return;
+
+    const editor = document.getElementById('journalNotesEditor');
+    const typedContent = editor ? editor.innerHTML : '';
+    const plainText = editor ? (editor.innerText || '').trim() : '';
+
     const chapterKey = this.bibleEngine.getChapterKey();
     const book = this.bibleEngine.getCurrentBook();
-    const dataUrl = this.pencilEngine.getDataUrl();
-    const elements = this.pencilEngine.getElementsData();
+    const paper = localStorage.getItem('bstudy_paper_type') || 'linhas';
 
-    await this.notesStorage.saveNote(chapterKey, 0, dataUrl, {
+    await this.notesStorage.saveNote(chapterKey, 0, '', {
       bookName: book ? book.name : '',
       chapterNum: this.bibleEngine.currentChapter,
-      paperType: this.pencilEngine.paperType,
-      elements: elements
+      paperType: paper,
+      typedContent: typedContent,
+      plainText: plainText
     });
 
     this.updateSaveIndicator('Guardado');
   }
 
+  scheduleAutoSave() {
+    this.updateSaveIndicator('A guardar...');
+    clearTimeout(this.autoSaveTimeout);
+    this.autoSaveTimeout = setTimeout(() => {
+      this.saveCurrentNotesNow();
+    }, 600);
+  }
+
   updateSaveIndicator(statusText) {
-    const statusElem = document.getElementById('saveIndicatorText');
-    if (statusElem) {
-      statusElem.textContent = statusText;
+    const badge = document.getElementById('notesSaveBadge');
+    if (badge) {
+      badge.textContent = statusText;
+      if (statusText === 'A guardar...') {
+        badge.classList.add('saving');
+      } else {
+        badge.classList.remove('saving');
+      }
     }
   }
 
@@ -437,178 +512,11 @@ class BStudyApp {
     }, duration);
   }
 
-  pasteQuoteIntoNotes(quoteText) {
-    if (!this.pencilEngine || !quoteText) return;
-    const formattedQuote = `<blockquote style="border-left: 3px solid #2563eb; padding-left: 10px; margin: 0 0 8px 0; color: #1e293b; font-style: italic; line-height: 1.5;">“${quoteText}”</blockquote>`;
-    const sheet = document.getElementById('journalSheet');
-    let targetX = 580;
-    if (sheet) {
-      targetX = Math.round(sheet.offsetWidth * 0.54);
-    }
-    const elements = this.pencilEngine.getElementsData();
-    let targetY = 80;
-    if (elements.length > 0) {
-      const maxY = Math.max(...elements.map(el => (el.y || 0) + 90));
-      targetY = Math.min(maxY + 20, 2000);
-    }
-
-    this.pencilEngine.addTextBox({
-      x: targetX,
-      y: targetY,
-      text: formattedQuote
-    });
-    this.saveCurrentNotesNow();
-    this.showToast('✅ Citação bíblica colada nas notas!', 2000);
-  }
-
   // =========================================================================
-  // VINCULAR EVENTOS DA BARRA DE FERRAMENTAS DO APPLE PENCIL
-  // =========================================================================
-  // VINCULAR EVENTOS DA UI (HEADER, PALETA FLUTUANTE, MENUS E MODAIS)
+  // VINCULAR EVENTOS DA UI (HEADER, MENUS E MODAIS)
   // =========================================================================
   setupUIEventListeners() {
-    // 1. Ferramentas da Paleta Flutuante (Selecionar Texto, Caneta, Marca-Texto, Borracha)
-    const toolSelect = document.getElementById('toolSelect');
-    const toolPen = document.getElementById('toolPen');
-    const toolHl = document.getElementById('toolHighlighter');
-    const toolEraser = document.getElementById('toolEraser');
-    const fpTools = [toolSelect, toolPen, toolHl, toolEraser].filter(Boolean);
-
-    const updateToolUI = (tool) => {
-      fpTools.forEach(b => {
-        b.classList.toggle('active', b.dataset.tool === tool);
-      });
-    };
-
-    fpTools.forEach(btn => {
-      btn.addEventListener('click', () => {
-        const tool = btn.dataset.tool;
-        updateToolUI(tool);
-        this.pencilEngine.selectTool(tool);
-      });
-    });
-
-    if (this.pencilEngine) {
-      this.pencilEngine.onToolChange = (tool) => {
-        updateToolUI(tool);
-      };
-    }
-
-    // 2. Cores da Paleta Flutuante
-    const fpColors = document.querySelectorAll('.fp-color-dot');
-    fpColors.forEach(dot => {
-      dot.addEventListener('click', () => {
-        fpColors.forEach(d => d.classList.remove('active'));
-        dot.classList.add('active');
-        const color = dot.dataset.color;
-        if (color) {
-          if (this.pencilEngine.tool === 'highlighter') {
-            this.pencilEngine.setHighlighterColor(color);
-          } else {
-            this.pencilEngine.setPenColor(color);
-          }
-        }
-      });
-    });
-
-    const customColorInput = document.getElementById('customColorInput');
-    if (customColorInput) {
-      customColorInput.addEventListener('input', (e) => {
-        const col = e.target.value;
-        if (this.pencilEngine.tool === 'highlighter') {
-          this.pencilEngine.setHighlighterColor(col);
-        } else {
-          this.pencilEngine.setPenColor(col);
-        }
-      });
-    }
-
-    // 3. Seletor de Espessura
-    const strokeSizeBtn = document.getElementById('btnStrokeSize');
-    const sizePopover = document.getElementById('sizePopover');
-    const sizeSlider = document.getElementById('strokeSizeSlider');
-
-    if (strokeSizeBtn && sizePopover) {
-      strokeSizeBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        sizePopover.classList.toggle('open');
-      });
-    }
-
-    if (sizeSlider) {
-      sizeSlider.addEventListener('input', (e) => {
-        const val = parseFloat(e.target.value);
-        if (this.pencilEngine.tool === 'highlighter') {
-          this.pencilEngine.setHighlighterSize(val * 3);
-        } else if (this.pencilEngine.tool === 'eraser') {
-          this.pencilEngine.setEraserSize(val * 2.5);
-        } else {
-          this.pencilEngine.setPenSize(val);
-        }
-      });
-    }
-
-    const sizeChips = document.querySelectorAll('.size-chip');
-    sizeChips.forEach(chip => {
-      chip.addEventListener('click', () => {
-        const sz = parseFloat(chip.dataset.size);
-        this.pencilEngine.setPenSize(sz);
-        if (sizeSlider) sizeSlider.value = sz;
-        if (sizePopover) sizePopover.classList.remove('open');
-      });
-    });
-
-    // 4. Mostrar / Ocultar Paleta Flutuante (Botão "🖊️")
-    const btnTogglePalette = document.getElementById('btnTogglePencilPalette');
-    const palette = document.getElementById('pencilFloatingPalette');
-    if (btnTogglePalette && palette) {
-      btnTogglePalette.addEventListener('click', () => {
-        const isMin = palette.classList.toggle('minimized');
-        btnTogglePalette.classList.toggle('active', !isMin);
-        if (isMin) {
-          // Quando minimizado, desativa o canvas para permitir leitura e seleção livre de texto
-          if (this.pencilEngine) this.pencilEngine.selectTool('select');
-        } else {
-          // Quando restaurado, ativa a caneta de desenho
-          if (this.pencilEngine) this.pencilEngine.selectTool('pen');
-          if (toolPen) {
-            fpTools.forEach(b => b.classList.remove('active'));
-            toolPen.classList.add('active');
-          }
-        }
-      });
-    }
-
-    // 5. Botão de Rejeição de Palma (Apple Pencil Only vs Dedo)
-    const palmPill = document.getElementById('palmStatusPill');
-    if (palmPill) {
-      palmPill.addEventListener('click', () => {
-        const isPenOnly = this.pencilEngine.togglePalmRejection();
-        palmPill.textContent = isPenOnly ? '🖐️' : '✏️';
-        palmPill.title = isPenOnly ? 'Apple Pencil Ativo (Palma Rejeitada)' : 'Modo Toque com Dedo';
-      });
-    }
-
-    // 6. Desfazer, Refazer e Limpar
-    const btnUndo = document.getElementById('btnUndo');
-    const btnRedo = document.getElementById('btnRedo');
-    const btnClear = document.getElementById('btnClear');
-
-    if (btnUndo) btnUndo.addEventListener('click', () => this.pencilEngine.undo());
-    if (btnRedo) btnRedo.addEventListener('click', () => this.pencilEngine.redo());
-    if (btnClear) {
-      btnClear.addEventListener('click', () => {
-        // Se houver uma imagem ou caixa de nota selecionada, apaga esse elemento imediatamente!
-        if (this.pencilEngine && this.pencilEngine.deleteSelectedElement()) {
-          return;
-        }
-        if (confirm('Deseja limpar todos os traços e anotações desta página?')) {
-          this.pencilEngine.clear();
-        }
-      });
-    }
-
-    // 7. Navegação de Capítulos
+    // 1. Navegação de Capítulos
     const btnPrevCh = document.getElementById('btnPrevChapter');
     const btnNextCh = document.getElementById('btnNextChapter');
     if (btnPrevCh) btnPrevCh.addEventListener('click', () => this.bibleEngine.prevChapter());
@@ -628,18 +536,17 @@ class BStudyApp {
     const btnQuickTextBox = document.getElementById('btnQuickTextBox');
     if (btnQuickTextBox) {
       btnQuickTextBox.addEventListener('click', () => {
-        const x = this.getNotesColumnDefaultX();
-        const y = 80;
-        this.pencilEngine.addTextBox({ x, y, text: '' });
+        const editor = document.getElementById('journalNotesEditor');
+        if (editor) {
+          editor.focus();
+        }
       });
     }
 
     const btnQuickChecklist = document.getElementById('btnQuickChecklist');
     if (btnQuickChecklist) {
       btnQuickChecklist.addEventListener('click', () => {
-        const x = this.getNotesColumnDefaultX();
-        const y = 80;
-        this.pencilEngine.addChecklist({ x, y });
+        this.insertTodoItemIntoEditor();
       });
     }
 
@@ -663,8 +570,13 @@ class BStudyApp {
         if (file) {
           const reader = new FileReader();
           reader.onload = (evt) => {
-            const x = this.getNotesColumnDefaultX();
-            this.pencilEngine.addImage(evt.target.result, { x, y: 100 });
+            const editor = document.getElementById('journalNotesEditor');
+            if (editor) {
+              editor.focus();
+              const imgHtml = `<p><img src="${evt.target.result}" style="max-width:100%; border-radius:8px; margin:10px 0; display:block;" alt="Imagem de estudo"></p><p><br></p>`;
+              document.execCommand('insertHTML', false, imgHtml);
+              this.scheduleAutoSave();
+            }
           };
           reader.readAsDataURL(file);
         }
@@ -682,7 +594,12 @@ class BStudyApp {
       stickerChoices.forEach(choice => {
         choice.addEventListener('click', () => {
           const symbol = choice.dataset.symbol;
-          this.pencilEngine.addSticker(symbol);
+          const editor = document.getElementById('journalNotesEditor');
+          if (editor && symbol) {
+            editor.focus();
+            document.execCommand('insertHTML', false, `${symbol}&nbsp;`);
+            this.scheduleAutoSave();
+          }
           stickersModal.classList.remove('open');
         });
       });
@@ -708,12 +625,10 @@ class BStudyApp {
       box.addEventListener('click', () => {
         bgBoxes.forEach(b => b.classList.remove('active'));
         box.classList.add('active');
-        const paper = box.dataset.paper;
-        this.pencilEngine.setPaperType(paper);
-        localStorage.setItem('bstudy_paper_type', paper);
+        const paper = box.dataset.paper || 'linhas';
+        this.setPaperType(paper);
       });
     });
-
 
     // "Tamanho do Texto Bíblico" (Slider)
     const bibleFontSizeSlider = document.getElementById('bibleFontSizeSlider');
@@ -733,9 +648,6 @@ class BStudyApp {
           journalContainer.querySelectorAll('.journal-paragraph, .journal-verse-span').forEach(el => {
             el.style.fontSize = `${sizeNum}px`;
           });
-        }
-        if (this.pencilEngine) {
-          setTimeout(() => this.pencilEngine.initSize(), 50);
         }
       };
 
@@ -811,26 +723,7 @@ class BStudyApp {
       if (addDropdown && !e.target.closest('#btnOpenAddMenu') && !e.target.closest('#addMenuDropdown')) {
         addDropdown.classList.remove('open');
       }
-      if (sizePopover && !e.target.closest('#btnStrokeSize') && !e.target.closest('#sizePopover')) {
-        sizePopover.classList.remove('open');
-      }
     });
-
-    const pencilToolbar = document.getElementById('pencilFloatingPalette');
-    if (pencilToolbar) {
-      const btnScrollLeft = document.getElementById('btnScrollLeft');
-      const btnScrollRight = document.getElementById('btnScrollRight');
-      if (btnScrollLeft) {
-        btnScrollLeft.addEventListener('click', () => {
-          pencilToolbar.scrollBy({ left: -180, behavior: 'smooth' });
-        });
-      }
-      if (btnScrollRight) {
-        btnScrollRight.addEventListener('click', () => {
-          pencilToolbar.scrollBy({ left: 180, behavior: 'smooth' });
-        });
-      }
-    }
 
     // 12. Modal de Backup e Restauro de Notas
     const btnOpenBackup = document.getElementById('btnOpenBackupModal');
@@ -937,15 +830,9 @@ class BStudyApp {
           const currentKey = this.bibleEngine.getChapterKey();
           const restoredNote = await window.notesStorage.getNote(currentKey, 0);
           if (restoredNote) {
-            if (restoredNote.dataUrl) {
-              await this.pencilEngine.loadFromDataUrl(restoredNote.dataUrl);
-            } else {
-              this.pencilEngine.clear();
-            }
-            if (restoredNote.elements && Array.isArray(restoredNote.elements)) {
-              this.pencilEngine.loadElementsData(restoredNote.elements);
-            } else {
-              this.pencilEngine.clearElements();
+            const editor = document.getElementById('journalNotesEditor');
+            if (editor) {
+              editor.innerHTML = restoredNote.typedContent || restoredNote.plainText || '';
             }
           }
 
@@ -968,6 +855,8 @@ class BStudyApp {
     // =========================================================================
     const bibleCol = document.getElementById('journalBibleColumn');
     const selectionPill = document.getElementById('bibleSelectionPill');
+    const btnPasteToNotes = document.getElementById('btnPasteSelectionToNotes');
+    const btnCopyClipboard = document.getElementById('btnCopySelectionClipboard');
 
     const handleSelectionChange = () => {
       const sel = window.getSelection();
@@ -995,18 +884,23 @@ class BStudyApp {
         return;
       }
 
+      const book = this.bibleEngine.getCurrentBook();
+      const ch = this.bibleEngine.currentChapter;
+      const refTitle = `${book ? book.name : ''} ${ch}`;
+
       // Posicionar a pílula flutuante logo acima/abaixo da seleção
       try {
         const range = sel.getRangeAt(0);
         const rect = range.getBoundingClientRect();
         if (rect && rect.width > 0 && selectionPill) {
-          const pillW = 180;
+          const pillW = 240;
           const left = Math.max(12, Math.min(window.innerWidth - pillW - 12, rect.left + (rect.width / 2) - (pillW / 2)));
           const top = rect.top > 65 ? (rect.top - 46) : (rect.bottom + 10);
           selectionPill.style.left = `${left}px`;
           selectionPill.style.top = `${top}px`;
           selectionPill.style.display = 'flex';
           selectionPill.dataset.selectedText = text;
+          selectionPill.dataset.selectedRef = refTitle;
         }
       } catch (err) {}
       // Copiar automaticamente para a área de transferência do sistema
@@ -1024,46 +918,30 @@ class BStudyApp {
       bibleCol.addEventListener('touchend', () => setTimeout(handleSelectionChange, 120));
     }
 
-    if (selectionPill) {
-      selectionPill.addEventListener('click', () => {
+    if (btnPasteToNotes) {
+      btnPasteToNotes.addEventListener('click', (e) => {
+        e.stopPropagation();
         const text = selectionPill.dataset.selectedText || (window.getSelection() ? window.getSelection().toString().trim() : '');
-        if (!text) return;
-
-        const book = this.bibleEngine.getCurrentBook();
-        const ch = this.bibleEngine.currentChapter;
-        const refTitle = `${book ? book.name : ''} ${ch}`;
-
-        // Formatação limpa de citação bíblica no Caderno
-        const formattedQuote = `<blockquote style="border-left: 3px solid #2563eb; padding-left: 10px; margin: 0 0 8px 0; color: #1e293b; font-style: italic; line-height: 1.5;">“${text}”</blockquote><div style="font-size: 12.5px; font-weight: 700; color: #2563eb; text-align: right;">— ${refTitle}</div>`;
-        this.lastCopiedBibleQuote = `${text} — ${refTitle}`;
-
-        try {
-          navigator.clipboard.writeText(`${text}\n— ${refTitle}`);
-        } catch (e) {}
-
-        if (this.pencilEngine) {
-          const sheet = document.getElementById('journalSheet');
-          let targetX = 580;
-          if (sheet) {
-            targetX = Math.round(sheet.offsetWidth * 0.54);
-          }
-          const elements = this.pencilEngine.getElementsData();
-          let targetY = 80;
-          if (elements.length > 0) {
-            const maxY = Math.max(...elements.map(el => (el.y || 0) + 90));
-            targetY = Math.min(maxY + 20, 2000);
-          }
-
-          this.pencilEngine.addTextBox({
-            x: targetX,
-            y: targetY,
-            text: formattedQuote
-          });
-
-          this.saveCurrentNotesNow();
-          this.showToast('✅ Citação bíblica colada nas Notas!', 2000);
+        const ref = selectionPill.dataset.selectedRef || `${this.bibleEngine.getCurrentBook()?.name || ''} ${this.bibleEngine.currentChapter}`;
+        if (text) {
+          this.pasteBibleQuoteIntoNotes(text, ref);
           selectionPill.style.display = 'none';
-          try { window.getSelection().removeAllRanges(); } catch (e) {}
+          try { window.getSelection().removeAllRanges(); } catch (err) {}
+        }
+      });
+    }
+
+    if (btnCopyClipboard) {
+      btnCopyClipboard.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const text = selectionPill.dataset.selectedText || (window.getSelection() ? window.getSelection().toString().trim() : '');
+        const ref = selectionPill.dataset.selectedRef || `${this.bibleEngine.getCurrentBook()?.name || ''} ${this.bibleEngine.currentChapter}`;
+        if (text) {
+          const clipText = text.includes('—') ? text : `${text}\n— ${ref}`;
+          try { navigator.clipboard.writeText(clipText); } catch (err) {}
+          this.showToast('📋 Copiado para a área de transferência!', 2000);
+          selectionPill.style.display = 'none';
+          try { window.getSelection().removeAllRanges(); } catch (err) {}
         }
       });
     }
@@ -1089,13 +967,14 @@ class BStudyApp {
         try { navigator.clipboard.writeText(fullClipText); } catch (err) {}
 
         if (selectionPill) {
-          selectionPill.dataset.selectedText = fullClipText;
+          selectionPill.dataset.selectedText = vText;
+          selectionPill.dataset.selectedRef = fullRef;
           const rect = sup.getBoundingClientRect();
           selectionPill.style.left = `${Math.max(12, rect.left)}px`;
           selectionPill.style.top = `${Math.max(60, rect.top - 46)}px`;
           selectionPill.style.display = 'flex';
           selectionPill.dataset.keepOpen = 'true';
-          this.showToast(`Versículo ${vNum} selecionado e copiado!`, 2000);
+          this.showToast(`Versículo ${vNum} selecionado!`, 2000);
           setTimeout(() => { delete selectionPill.dataset.keepOpen; }, 4000);
         }
       });
@@ -1121,12 +1000,10 @@ class BStudyApp {
       const q = query.toLowerCase().trim();
 
       const filtered = allNotes.filter(n => {
-        const hasHandwriting = !!(n.dataUrl && n.dataUrl.length > 500);
-        const hasTextBoxes = n.elements && n.elements.some(el => el.type === 'text');
-        const hasTasks = n.elements && n.elements.some(el => el.type === 'checklist');
+        const hasNotes = !!(n.plainText || n.typedContent || (n.dataUrl && n.dataUrl.length > 500) || (n.elements && n.elements.length > 0));
+        const hasTasks = !!(n.typedContent && n.typedContent.includes('type="checkbox"')) || (n.elements && n.elements.some(el => el.type === 'checklist'));
 
-        if (filter === 'pencil' && !hasHandwriting) return false;
-        if (filter === 'text' && !hasTextBoxes) return false;
+        if (filter === 'text' && !hasNotes) return false;
         if (filter === 'tasks' && !hasTasks) return false;
 
         if (!q) return true;
@@ -1136,23 +1013,9 @@ class BStudyApp {
         const refMatch = `${n.bookName} ${n.chapterNum}`.toLowerCase().includes(q);
         if (bookMatch || chMatch || refMatch) return true;
 
-        if (n.elements && n.elements.length > 0) {
-          for (const el of n.elements) {
-            if (el.type === 'text' && el.html) {
-              const div = document.createElement('div');
-              div.innerHTML = el.html;
-              if (div.textContent.toLowerCase().includes(q)) return true;
-            }
-            if (el.type === 'checklist' && Array.isArray(el.items)) {
-              for (const it of el.items) {
-                if ((it.text || '').toLowerCase().includes(q)) return true;
-              }
-            }
-            if (el.type === 'sticker' && el.symbol) {
-              if (el.symbol.toLowerCase().includes(q)) return true;
-            }
-          }
-        }
+        const plainText = (n.plainText || (n.typedContent ? n.typedContent.replace(/<[^>]+>/g, ' ') : '')).toLowerCase();
+        if (plainText.includes(q)) return true;
+
         return false;
       });
 
@@ -1165,7 +1028,7 @@ class BStudyApp {
           <div style="padding: 36px 20px; text-align: center; color: #94a3b8; background: #f8fafc; border-radius: 12px; border: 1.5px dashed #cbd5e1;">
             <div style="font-size: 32px; margin-bottom: 8px;">📖</div>
             <div style="font-size: 15px; font-weight: 700; color: #475569;">Nenhuma anotação encontrada</div>
-            <div style="font-size: 13px; color: #64748b; margin-top: 4px;">Escreva com o Apple Pencil ou adicione caixas de texto nas notas de qualquer capítulo para aparecerem aqui.</div>
+            <div style="font-size: 13px; color: #64748b; margin-top: 4px;">Escreva no caderno ou cole citações bíblicas nas notas de qualquer capítulo para aparecerem aqui.</div>
           </div>
         `;
         return;
@@ -1177,28 +1040,34 @@ class BStudyApp {
         card.className = 'notes-index-card';
         card.style.cssText = 'background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; cursor: pointer; transition: all 0.15s ease; box-shadow: 0 1px 3px rgba(0,0,0,0.05);';
 
-        const hasHandwriting = !!(note.dataUrl && note.dataUrl.length > 500);
-        const textBoxes = (note.elements || []).filter(el => el.type === 'text');
-        const tasks = (note.elements || []).filter(el => el.type === 'checklist');
-        const stickers = (note.elements || []).filter(el => el.type === 'sticker');
-
-        let snippets = [];
-        textBoxes.forEach(tb => {
+        let previewText = note.plainText || '';
+        if (!previewText && note.typedContent) {
           const div = document.createElement('div');
-          div.innerHTML = tb.html || '';
-          const t = div.textContent.trim();
-          if (t) snippets.push(t);
-        });
-        tasks.forEach(cl => {
-          if (Array.isArray(cl.items)) {
-            cl.items.forEach(it => {
-              if (it.text && it.text.trim()) snippets.push(`☑️ ${it.text.trim()}`);
-            });
-          }
-        });
+          div.innerHTML = note.typedContent;
+          previewText = div.textContent.trim();
+        }
+        if (!previewText && note.elements && note.elements.length > 0) {
+          const textBoxes = note.elements.filter(el => el.type === 'text');
+          const tasks = note.elements.filter(el => el.type === 'checklist');
+          let snippets = [];
+          textBoxes.forEach(tb => {
+            const div = document.createElement('div');
+            div.innerHTML = tb.html || '';
+            const t = div.textContent.trim();
+            if (t) snippets.push(t);
+          });
+          tasks.forEach(cl => {
+            if (Array.isArray(cl.items)) {
+              cl.items.forEach(it => {
+                if (it.text && it.text.trim()) snippets.push(`☑️ ${it.text.trim()}`);
+              });
+            }
+          });
+          previewText = snippets.join(' • ');
+        }
 
-        const previewText = snippets.join(' • ');
         const dateStr = note.updatedAt ? new Date(note.updatedAt).toLocaleDateString('pt-PT', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+        const hasTasks = !!(note.typedContent && note.typedContent.includes('type="checkbox"')) || (note.elements && note.elements.some(el => el.type === 'checklist'));
 
         card.innerHTML = `
           <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 6px;">
@@ -1213,10 +1082,8 @@ class BStudyApp {
 
           <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 6px;">
             <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-              ${hasHandwriting ? '<span style="font-size: 11px; background: #fef3c7; color: #92400e; padding: 2px 7px; border-radius: 6px; font-weight: 600;">✏️ Manuscrito (Apple Pencil)</span>' : ''}
-              ${textBoxes.length > 0 ? `<span style="font-size: 11px; background: #f1f5f9; color: #475569; padding: 2px 7px; border-radius: 6px; font-weight: 600;">🔤 ${textBoxes.length} texto(s)</span>` : ''}
-              ${tasks.length > 0 ? `<span style="font-size: 11px; background: #dcfce7; color: #166534; padding: 2px 7px; border-radius: 6px; font-weight: 600;">☑️ Tarefas</span>` : ''}
-              ${stickers.length > 0 ? `<span style="font-size: 11px; background: #ede9fe; color: #6b21a8; padding: 2px 7px; border-radius: 6px; font-weight: 600;">🏷️ Selos</span>` : ''}
+              <span style="font-size: 11px; background: #f1f5f9; color: #475569; padding: 2px 7px; border-radius: 6px; font-weight: 600;">🔤 Notas Datilografadas</span>
+              ${hasTasks ? '<span style="font-size: 11px; background: #dcfce7; color: #166534; padding: 2px 7px; border-radius: 6px; font-weight: 600;">☑️ Tarefas</span>' : ''}
             </div>
             <button class="btn-primary" style="padding: 4px 12px; font-size: 12.5px; border-radius: 6px; pointer-events: none;">Abrir Estudo ›</button>
           </div>
@@ -1264,21 +1131,13 @@ class BStudyApp {
       });
     });
 
-    // 19. Ciclo de Vida de Impressão (A4 Full-Page e Limpeza de Bordas de Caixas de Texto)
+    // 19. Ciclo de Vida de Impressão (A4 Full-Page)
     window.addEventListener('beforeprint', () => {
       if (document.activeElement) document.activeElement.blur();
-      document.querySelectorAll('.note-text-box, .note-checklist-box').forEach(el => {
-        el.classList.remove('is-editing');
-      });
-      if (this.pencilEngine) {
-        this.pencilEngine.prepareForA4Print(true);
-      }
     });
 
     window.addEventListener('afterprint', () => {
-      if (this.pencilEngine) {
-        this.pencilEngine.prepareForA4Print(false);
-      }
+      this.restoreBiblePrintCut();
     });
   }
 
@@ -1305,9 +1164,6 @@ class BStudyApp {
       notesPanel.style.flex = '1';
       if (divider) divider.style.display = 'none';
     }
-
-    // Redimensionar canvas de desenho se necessário
-    setTimeout(() => this.pencilEngine.initSize(), 150);
   }
 
   // =========================================================================
@@ -1341,7 +1197,6 @@ class BStudyApp {
       if (percentage >= 25 && percentage <= 75) {
         biblePanel.style.flex = `0 0 ${percentage}%`;
         notesPanel.style.flex = `0 0 ${100 - percentage}%`;
-        this.pencilEngine.initSize();
       }
     };
 
@@ -1350,7 +1205,6 @@ class BStudyApp {
         this.isDraggingDivider = false;
         document.body.style.cursor = '';
         divider.classList.remove('active');
-        this.pencilEngine.initSize();
       }
     };
 
@@ -1466,7 +1320,6 @@ class BStudyApp {
 
         // Sincronizar simultaneamente a cor do papel das notas com o tema da Bíblia
         const paperTheme = nextTheme === 'claro' ? 'branco' : nextTheme;
-        this.pencilEngine.setPaperTheme(paperTheme);
         localStorage.setItem('bstudy_paper_theme', paperTheme);
       });
     }
@@ -1594,28 +1447,11 @@ class BStudyApp {
 
   setupKeyboardShortcuts() {
     window.addEventListener('keydown', (e) => {
-      // Atalhos no teclado do iPad (Magic Keyboard)
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
-        if (e.shiftKey) {
-          this.pencilEngine.redo();
-        } else {
-          this.pencilEngine.undo();
-        }
-      } else if (e.key === 'ArrowRight' && (e.metaKey || e.altKey)) {
+      // Atalhos no teclado do iPad (Magic Keyboard) ou computador
+      if (e.key === 'ArrowRight' && (e.metaKey || e.altKey)) {
         this.bibleEngine.nextChapter();
       } else if (e.key === 'ArrowLeft' && (e.metaKey || e.altKey)) {
         this.bibleEngine.prevChapter();
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v') {
-        const activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
-        if (activeTag !== 'input' && activeTag !== 'textarea') {
-          if (navigator.clipboard && navigator.clipboard.readText) {
-            navigator.clipboard.readText().then(text => {
-              if (text && text.trim()) {
-                this.pencilEngine.stampText(text.trim());
-              }
-            }).catch(() => {});
-          }
-        }
       }
     });
   }

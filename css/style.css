@@ -2047,7 +2047,7 @@ html, body {
     left: 0 !important;
     width: 100% !important;
     height: 100% !important;
-    z-index: 10 !important;
+    z-index: auto !important;
     pointer-events: none !important;
     overflow: hidden !important;
     display: block !important;
@@ -2057,6 +2057,20 @@ html, body {
 
   .notes-paper-canvas {
     display: none !important;
+  }
+
+  /* Canvas de Marcadores Fluorescentes na Impressão */
+  .notes-highlighter-canvas {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    z-index: 2 !important;
+    object-fit: unset !important;
+    display: block !important;
+    visibility: visible !important;
+    margin: 0 !important;
   }
 
   /* Canvas de Desenho: Escala 1:1 real idêntica ao ecrã (NUNCA encolhe nem esmaga) */
@@ -2218,120 +2232,289 @@ html, body {
   background-color: #ffffff;
 }
 
-/* Coluna da Bíblia: Sempre limpa, sem grelhas nem linhas */
+/* Coluna da Bíblia: 100% nativa, sem canvas de desenho a tapar nem a bloquear toques */
 .journal-bible-column,
 #journalBibleColumn {
   flex: 1;
   min-width: 0;
   width: 50%;
   padding: 36px 28px 120px 40px;
-  background-color: #ffffff;
+  background-color: transparent !important;
   position: relative;
   z-index: 1;
   user-select: text !important;
   -webkit-user-select: text !important;
+  pointer-events: auto !important;
 }
 
+/* Seleção de Texto 100% Nativa e Livre na Bíblia e em toda a folha */
+.journal-sheet,
+.journal-sheet *,
 .journal-bible-column *,
-#journalBibleColumn *,
 .journal-verses-container,
 .journal-paragraph,
 .journal-verse-span,
-.journal-verse-sentence {
+.journal-verse-sentence,
+.bible-sentence {
   user-select: text !important;
   -webkit-user-select: text !important;
 }
 
-/* Quando a ferramenta NÃO for marcador nem borracha (ex: Caneta ou Selecionar),
-   a Coluna da Bíblia fica no topo (z-index: 15) para permitir toque e seleção de texto 100% nativos! */
-.journal-sheet:not(.tool-highlighter):not(.tool-eraser) .journal-bible-column {
-  position: relative;
-  z-index: 15 !important;
-  pointer-events: auto !important;
-}
-
-/* Quando for marcador ou borracha, a Bíblia fica sob o canvas para permitir sublinhar a direito */
-.journal-sheet.tool-highlighter .journal-bible-column,
-.journal-sheet.tool-eraser .journal-bible-column {
-  z-index: 1 !important;
-}
-
-/* Coluna de Notas: O papel cobre 100% de todo o scroll da página */
+/* Coluna de Notas: Caderno de Notas Datilografadas */
 .journal-notes-column {
   flex: 1;
   min-width: 0;
   width: 50%;
-  padding: 36px 36px 120px 28px;
+  padding: 32px 32px 120px 24px;
   position: relative;
   z-index: 1;
-  background-color: #ffffff;
+  background-color: transparent !important;
   min-height: 100%;
   align-self: stretch;
+  display: flex;
+  flex-direction: column;
 }
 
-/* Padrões de Papel aplicados EXCLUSIVAMENTE ao Caderno de Notas */
+/* Cabeçalho do Caderno de Notas */
+.notes-column-header {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1.5px solid rgba(148, 163, 184, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notes-header-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.notes-header-title {
+  font-size: 19px;
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: -0.3px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.notes-save-badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #10b981;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  padding: 2px 9px;
+  border-radius: 12px;
+  transition: all 0.2s ease;
+}
+
+.notes-save-badge.saving {
+  color: #d97706;
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+/* Barra de Ferramentas de Formatação de Texto Datilografado */
+.notes-formatting-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 4px 6px;
+  flex-wrap: wrap;
+}
+
+.tb-format-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  font-size: 13px;
+  color: #334155;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  user-select: none;
+}
+
+.tb-format-btn:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+.tb-format-btn:active {
+  background: #e2e8f0;
+  transform: scale(0.96);
+}
+
+.tb-format-btn.danger {
+  color: #ef4444;
+  margin-left: auto;
+}
+
+.tb-format-btn.danger:hover {
+  background: #fef2f2;
+  border-color: #fca5a5;
+}
+
+.tb-format-sep {
+  width: 1px;
+  height: 18px;
+  background: #cbd5e1;
+  margin: 0 3px;
+}
+
+/* Editor de Notas Datilografadas (100% fluido e responsivo no iPad) */
+.journal-notes-editor {
+  flex: 1;
+  min-height: 480px;
+  width: 100%;
+  outline: none;
+  font-size: 16px;
+  line-height: 32px;
+  color: #1e293b;
+  box-sizing: border-box;
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  cursor: text;
+  word-break: break-word;
+  padding: 8px 4px 100px 4px;
+}
+
+.journal-notes-editor:empty:before {
+  content: attr(placeholder);
+  color: #94a3b8;
+  pointer-events: none;
+  font-style: italic;
+  display: block;
+}
+
+/* Padrões de Papel aplicados ao Caderno de Notas */
 .journal-sheet.paper-liso .journal-notes-column {
-  background-color: #ffffff;
+  background-color: transparent !important;
+}
+.journal-sheet.paper-liso .journal-notes-editor {
+  background-image: none !important;
 }
 
-.journal-sheet.paper-linhas .journal-notes-column {
-  background-color: #ffffff;
-  background-image: linear-gradient(rgba(148, 163, 184, 0.22) 1px, transparent 1px);
+.journal-sheet.paper-linhas .journal-notes-editor {
+  background-image: linear-gradient(rgba(148, 163, 184, 0.25) 1px, transparent 1px);
   background-size: 100% 32px;
+  line-height: 32px;
 }
 
-.journal-sheet.paper-pontilhado .journal-notes-column {
-  background-color: #ffffff;
+.journal-sheet.paper-pontilhado .journal-notes-editor {
   background-image: radial-gradient(rgba(100, 116, 139, 0.35) 1.2px, transparent 1.2px);
   background-size: 26px 26px;
 }
 
-.journal-sheet.paper-quadriculado .journal-notes-column {
-  background-color: #ffffff;
+.journal-sheet.paper-quadriculado .journal-notes-editor {
   background-image: linear-gradient(rgba(148, 163, 184, 0.22) 1px, transparent 1px),
                     linear-gradient(90deg, rgba(148, 163, 184, 0.22) 1px, transparent 1px);
   background-size: 26px 26px, 26px 26px;
 }
 
+/* Citação Bíblica inserida no Caderno */
+.bible-quote-note {
+  margin: 12px 0;
+  padding: 10px 16px;
+  background: rgba(37, 99, 235, 0.08);
+  border-left: 4px solid #2563eb;
+  border-radius: 0 8px 8px 0;
+  font-style: italic;
+  line-height: 1.5;
+  color: #1e293b;
+}
+
+.bible-quote-note p {
+  margin: 0 0 4px 0;
+  font-size: 15.5px;
+  font-weight: 500;
+}
+
+.bible-quote-note cite {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #2563eb;
+  text-align: right;
+  font-style: normal;
+}
+
+/* Tarefas / Checklists no Editor */
+.note-todo-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 4px 0;
+  line-height: 1.5;
+}
+
+.note-todo-item input[type="checkbox"] {
+  cursor: pointer;
+  accent-color: #2563eb;
+  transform: scale(1.15);
+}
+
 /* Suporte aos temas Marfim, Sépia e Escuro */
-.theme-marfim .journal-sheet,
-.theme-marfim .journal-bible-column,
-.theme-marfim .journal-notes-column {
+.theme-marfim .journal-sheet {
   background-color: #fdfbf7 !important;
 }
+.theme-marfim .journal-bible-column,
+.theme-marfim .journal-notes-column {
+  background-color: transparent !important;
+}
 
-.theme-sepia .journal-sheet,
-.theme-sepia .journal-bible-column,
-.theme-sepia .journal-notes-column {
+.theme-sepia .journal-sheet {
   background-color: #f4ecd8 !important;
 }
+.theme-sepia .journal-bible-column,
+.theme-sepia .journal-notes-column {
+  background-color: transparent !important;
+}
 
-.theme-escuro .journal-sheet,
-.theme-escuro .journal-bible-column,
-.theme-escuro .journal-notes-column {
+.theme-escuro .journal-sheet {
   background-color: #18181b !important;
 }
-
-/* Container dos Canvases de Desenho Apple Pencil: Z-index 10 para desenhar/fazer highlight SOBRE o texto bíblico */
-.notes-canvas-container {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 10;
-  pointer-events: none;
-  touch-action: none !important;
-  -webkit-touch-callout: none !important;
+.theme-escuro .journal-bible-column,
+.theme-escuro .journal-notes-column {
+  background-color: transparent !important;
+}
+.theme-escuro .notes-header-title {
+  color: #f1f5f9;
+}
+.theme-escuro .journal-notes-editor {
+  color: #f1f5f9;
+}
+.theme-escuro .notes-formatting-toolbar {
+  background: #27272a;
+  border-color: #3f3f46;
+}
+.theme-escuro .tb-format-btn {
+  background: #18181b;
+  border-color: #3f3f46;
+  color: #e4e4e7;
 }
 
-/* Canvas de Desenho Apple Pencil e Highlighters: mix-blend-mode multiply permite ver o texto bíblico perfeitamente nítido sem escurecer */
-.notes-drawing-canvas {
-  mix-blend-mode: multiply;
-  touch-action: none !important;
-  -webkit-touch-callout: none !important;
-  -webkit-user-select: none !important;
-  user-select: none !important;
+/* Desativação total de elementos Apple Pencil e Canvases de caligrafia */
+.notes-canvas-container,
+#notesCanvasContainer,
+.notes-drawing-canvas,
+.notes-highlighter-canvas,
+.notes-paper-canvas,
+.pencil-cursor-ring,
+.pencil-floating-palette,
+#pencilFloatingPalette {
+  display: none !important;
 }
 
 /* Pílula Flutuante para Copiar Texto Bíblico Selecionado para as Notas */
@@ -2341,25 +2524,45 @@ html, body {
   display: none;
   background: #0f172a;
   color: #ffffff;
-  padding: 8px 16px;
+  padding: 4px 6px;
   border-radius: 24px;
   font-size: 13.5px;
   font-weight: 600;
   box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.45);
-  cursor: pointer;
   align-items: center;
-  gap: 7px;
+  gap: 4px;
   border: 1px solid rgba(255, 255, 255, 0.25);
-  transition: transform 0.15s ease, background 0.15s ease;
   user-select: none;
   -webkit-user-select: none;
   white-space: nowrap;
 }
 
-.bible-selection-pill:hover,
-.bible-selection-pill:active {
-  background: #1e293b;
-  transform: scale(1.05);
+.selection-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 18px;
+  border: none;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  color: #ffffff;
+  background: transparent;
+  transition: all 0.12s ease;
+  white-space: nowrap;
+}
+
+.selection-pill-btn.primary {
+  background: #2563eb;
+}
+
+.selection-pill-btn.primary:hover {
+  background: #1d4ed8;
+}
+
+.selection-pill-btn.secondary:hover {
+  background: rgba(255, 255, 255, 0.15);
 }
 
 .journal-verse-sup {

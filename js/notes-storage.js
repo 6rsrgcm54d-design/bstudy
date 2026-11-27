@@ -44,23 +44,28 @@ class NotesStorage {
     return `${chapterKey}_p${pageIndex}`;
   }
 
-  async saveNote(chapterKey, pageIndex, dataUrl, meta = {}) {
+  async saveNote(chapterKey, pageIndex, dataUrl = '', meta = {}) {
     await this.initPromise;
     return new Promise((resolve, reject) => {
       const tx = this.db.transaction(['notes'], 'readwrite');
       const store = tx.objectStore('notes');
 
       const id = this.makeKey(chapterKey, pageIndex);
+      const typedContent = meta.typedContent || meta.html || '';
+      const plainText = meta.plainText || (typedContent ? typedContent.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : '');
+      const hasContent = !!(plainText.length > 0 || (typedContent && typedContent.trim().length > 0) || (dataUrl && dataUrl.length > 500));
+
       const record = {
         id,
         chapterKey,
         pageIndex,
-        dataUrl,
+        dataUrl: dataUrl || '',
+        typedContent,
+        plainText,
         bookName: meta.bookName || '',
         chapterNum: meta.chapterNum || 1,
         paperType: meta.paperType || 'linhas',
-        elements: meta.elements || [],
-        hasContent: !!((dataUrl && dataUrl.length > 500) || (meta.elements && meta.elements.length > 0)),
+        hasContent,
         updatedAt: Date.now()
       };
 
