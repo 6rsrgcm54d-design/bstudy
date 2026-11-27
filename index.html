@@ -5800,9 +5800,6 @@ class BStudyApp {
         }
       } catch (err) {}
       // Copiar automaticamente para a área de transferência do sistema
-      const book = this.bibleEngine.getCurrentBook();
-      const ch = this.bibleEngine.currentChapter;
-      const refTitle = `${book ? book.name : ''} ${ch}`;
       const clipText = text.includes('—') ? text : `${text}\n— ${refTitle}`;
       this.lastCopiedBibleQuote = clipText;
       try { navigator.clipboard.writeText(clipText); } catch (e) {}
